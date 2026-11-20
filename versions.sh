@@ -32,6 +32,10 @@ releases="$(
 	wget -qO- 'https://github.com/ruby/www.ruby-lang.org/raw/master/_data/releases.yml' \
 		| "$yq" -r '@json' # this *should* work on both the Go-based "yq" we download and the Python-based "yq" available from Debian's APT repo
 )"
+if [ -n "${RUBY_RELEASE_JSON:-}" ]; then
+	# a release entry (same shape as releases.yml's) that takes precedence over releases.yml for its version, so a release can be picked up before (or regardless of whether) www.ruby-lang.org lists it (see ".github/workflows/update.yml")
+	releases="$(jq <<<"$releases" -c --argjson release "$RUBY_RELEASE_JSON" '[ $release ] + map(select(.version != $release.version))')"
+fi
 
 for version in "${versions[@]}"; do
 	rcGrepV='-v'
