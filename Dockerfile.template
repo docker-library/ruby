@@ -89,7 +89,9 @@ RUN set -eux; \
 		g++ \
 		gcc \
 		libbz2-dev \
+{{ if IN(env.variant | ltrimstr("slim-"); "trixie", "bookworm") then "" else ( -}}
 		libcrypt-dev \
+{{ ) end -}}
 		libffi-dev \
 		libgdbm-compat-dev \
 		libglib2.0-dev \

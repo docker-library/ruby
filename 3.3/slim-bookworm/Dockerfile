@@ -40,7 +40,6 @@ RUN set -eux; \
 		g++ \
 		gcc \
 		libbz2-dev \
-		libcrypt-dev \
 		libffi-dev \
 		libgdbm-compat-dev \
 		libglib2.0-dev \
