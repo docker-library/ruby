@@ -7,6 +7,9 @@ name: Update
 #   {"ref": "master", "inputs": {"version": "4.0.9"}}
 # and does the same thing as the "update.sh" Jenkins job (https://doi-janky.infosiftr.net/job/update.sh/job/ruby/),
 # just sooner: run "./update.sh", commit, build + test the result on amd64, then push it to master.
+# It doesn't wait for the release to show up in www.ruby-lang.org's releases.yml (which "versions.sh" reads, and
+# which only lands once the release announcement is merged and deployed): it builds the same entry from the
+# tarballs on cache.ruby-lang.org instead, and hands it to "versions.sh" as RUBY_RELEASE_JSON.
 # If the Jenkins job gets there first, this finds nothing to do (and vice versa).
 #
 # Ruby usually releases several versions at once (e.g. 3.3.x, 3.4.x and 4.0.x on the same day), so each
@@ -44,6 +47,7 @@ jobs:
     outputs:
       key: ${{ steps.targets.outputs.key }}
       targets: ${{ steps.targets.outputs.targets }}
+      release: ${{ steps.release.outputs.release }}
       base: ${{ steps.commit.outputs.base }}
       commit: ${{ steps.commit.outputs.commit }}
       strategy: ${{ steps.generate-jobs.outputs.strategy }}
@@ -77,32 +81,76 @@ jobs:
             echo "::error::'$key' is not in versions.json; new release series are added by hand"
             exit 1
           fi
+          echo "majorMinor=$majorMinor" >> "$GITHUB_OUTPUT"
           echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "targets=${targets[*]}" >> "$GITHUB_OUTPUT"
 
-      - name: Wait for ${{ inputs.version }} in www.ruby-lang.org releases.yml
+      - name: Wait for ${{ inputs.version }} on cache.ruby-lang.org
+        id: release
         env:
           RUBY_VERSION: ${{ inputs.version }}
-          KEY: ${{ steps.targets.outputs.key }}
+          MAJOR_MINOR: ${{ steps.targets.outputs.majorMinor }}
         run: |
-          # "versions.sh" reads https://github.com/ruby/www.ruby-lang.org/raw/master/_data/releases.yml, which can land a while after the release itself
-          for (( i = 0; i < 240; i++ )); do
-            # (transient network errors shouldn't end the wait early)
-            ./versions.sh "$KEY" || :
-            found="$(jq -r --arg key "$KEY" '.[$key].version // empty' versions.json || :)"
-            git checkout -- versions.json
-            if [ "$found" = "$RUBY_VERSION" ]; then
-              exit 0
+          # publish.yml dispatches this right after it copies the release into /pub, but give the CDN a moment
+          url="https://cache.ruby-lang.org/pub/ruby/$MAJOR_MINOR/ruby-$RUBY_VERSION"
+          declare -A exts=( [gz]=tar.gz [zip]=zip [xz]=tar.xz )
+          for (( i = 0; ; i++ )); do
+            missing=0
+            for format in gz zip xz; do
+              curl -fsSL -o /dev/null --head "$url.${exts[$format]}" || missing=1
+            done
+            [ "$missing" = 0 ] && break
+            if (( i >= 60 )); then
+              echo "::error::$url.{tar.gz,zip,tar.xz} did not show up"
+              exit 1
             fi
             sleep 30
           done
-          echo "::error::$RUBY_VERSION did not show up in releases.yml (latest for $KEY: ${found:-none})"
-          exit 1
+
+          # if releases.yml already has it (a re-run after the announcement went out), that entry is the authoritative one
+          release="$(
+            curl -fsSL 'https://github.com/ruby/www.ruby-lang.org/raw/master/_data/releases.yml' \
+              | yq -r '@json' \
+              | jq -c '.[] | select(.version == env.RUBY_VERSION)' \
+            || :
+          )"
+          if [ -z "$release" ]; then
+            # otherwise, build the same entry releases.yml will get
+            release="$(jq -nc '{ version: env.RUBY_VERSION, date: null, post: null, url: {}, size: {}, sha1: {}, sha256: {}, sha512: {} }')"
+            for format in gz zip xz; do
+              file="$RUNNER_TEMP/ruby-$RUBY_VERSION.${exts[$format]}"
+              curl -fsSL -o "$file" -D "$file.headers" "$url.${exts[$format]}"
+              release="$(
+                jq <<<"$release" -c \
+                  --arg format "$format" \
+                  --arg url "$url.${exts[$format]}" \
+                  --argjson size "$(stat -c %s "$file")" \
+                  --arg sha1 "$(sha1sum "$file" | cut -d' ' -f1)" \
+                  --arg sha256 "$(sha256sum "$file" | cut -d' ' -f1)" \
+                  --arg sha512 "$(sha512sum "$file" | cut -d' ' -f1)" \
+                  '.url[$format] = $url | .size[$format] = $size | .sha1[$format] = $sha1 | .sha256[$format] = $sha256 | .sha512[$format] = $sha512'
+              )"
+            done
+            # the announcement is (almost always) dated the UTC day the release was published (copied into /pub)
+            lastModified="$(sed -n 's/^last-modified: *//Ip' "$file.headers" | tr -d '\r' | tail -1)"
+            date="$(date -u -d "$lastModified" +%Y-%m-%d)"
+            release="$(
+              jq <<<"$release" -c --arg date "$date" '
+                .date = $date
+                | .post = "/en/news/\($date | gsub("-"; "/"))/ruby-\(.version | gsub("\\."; "-"))-released/"
+              '
+            )"
+          fi
+          jq <<<"$release" .
+          echo "release=$release" >> "$GITHUB_OUTPUT"
 
       - name: Update and commit
         id: commit
         env:
+          RUBY_VERSION: ${{ inputs.version }}
+          KEY: ${{ steps.targets.outputs.key }}
           TARGETS: ${{ steps.targets.outputs.targets }}
+          RUBY_RELEASE_JSON: ${{ steps.release.outputs.release }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -138,6 +186,13 @@ jobs:
             git add -A .
             git commit -m "$commitMessage" || :
           done
+
+          # whether or not that changed anything, the result must have this release
+          found="$(jq -r --arg key "$KEY" '.[$key].version // empty' versions.json)"
+          if [ "$found" != "$RUBY_VERSION" ]; then
+            echo "::error::versions.json has ${found:-no} $KEY after update.sh, not $RUBY_VERSION"
+            exit 1
+          fi
 
           commit="$(git rev-parse HEAD)"
           if [ "$commit" = "$base" ]; then
@@ -235,6 +290,7 @@ jobs:
           TARGETS: ${{ needs.update.outputs.targets }}
           BASE: ${{ needs.update.outputs.base }}
           COMMIT: ${{ needs.update.outputs.commit }}
+          RUBY_RELEASE_JSON: ${{ needs.update.outputs.release }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
