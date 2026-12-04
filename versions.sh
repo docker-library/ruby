@@ -92,8 +92,8 @@ for version in "${versions[@]}"; do
 				empty # trailing comma hack
 			| ., "slim-" + .), # https://github.com/docker-library/ruby/pull/142#issuecomment-320012893
 			(
+				"3.25",
 				"3.24",
-				"3.23",
 				empty # trailing comma hack
 			| "alpine" + .)
 		]
