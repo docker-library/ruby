@@ -13,10 +13,10 @@ RUN set -eux; \
 
 ENV LANG C.UTF-8
 
-# https://www.ruby-lang.org/en/news/2026/10/12/ruby-4-1-0-preview1-released/
-ENV RUBY_VERSION 4.1.0-preview1
-ENV RUBY_DOWNLOAD_URL https://cache.ruby-lang.org/pub/ruby/4.1/ruby-4.1.0-preview1.tar.xz
-ENV RUBY_DOWNLOAD_SHA256 b81f20bf2bc72aa360785eb77ffa0c9f15343ac7316637fbf347500fc3e2e3a8
+# https://www.ruby-lang.org/en/news/2026/12/08/ruby-4-1-0-preview2-released/
+ENV RUBY_VERSION 4.1.0-preview2
+ENV RUBY_DOWNLOAD_URL https://cache.ruby-lang.org/pub/ruby/4.1/ruby-4.1.0-preview2.tar.xz
+ENV RUBY_DOWNLOAD_SHA256 bb628540825971ec4fa3773553e548e7ddf1280061bcd654fc556c6e73ee464a
 
 # some of ruby's build scripts are written in ruby
 #   we purge system ruby later to make sure our final image uses what we just built
