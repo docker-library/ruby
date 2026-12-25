@@ -195,6 +195,11 @@ RUN set -eux; \
 	rm thread-stack-fix.patch; \
 	\
 {{ ) else "" end -}}
+{{ if is_alpine and .version == "4.1.0" then ( -}}
+# https://github.com/ruby/ruby/pull/21211 ("__u32" and "__u64" are not available on musl)
+	sed -ri -e 's/__u(32|64) /uint\1_t /' file.c; \
+	\
+{{ ) else "" end -}}
 	autoconf; \
 	gnuArch="$(dpkg-architecture --query DEB_BUILD_GNU_TYPE)"; \
 # full RELRO: "-z now" disables lazy binding so the loader can map the GOT read-only at startup
